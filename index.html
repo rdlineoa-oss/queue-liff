@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>จองคิวรับบริการ</title>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Thai:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#1b2a41;--paper:#f6f7f9;--mute:#6b7686;--line:#d9dee5;--go:#06c755;--bad:#b3261e}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.6 "Noto Sans Thai",system-ui,sans-serif}
+main{max-width:520px;margin:0 auto;padding:16px 16px 48px}
+h1{font-size:1.25rem;margin:8px 0 4px}
+h2{font-size:1rem;margin:20px 0 8px}
+.note{background:#fff3cd;border:1px solid #f0d98a;border-radius:6px;padding:6px 10px;font-size:.85rem}
+.tabs{display:flex;gap:8px;margin:16px 0}
+.tabs button{flex:1;padding:10px;border:1px solid var(--line);background:#fff;border-radius:6px;font:inherit;color:var(--mute)}
+.tabs button.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+.opt,.slot{display:block;width:100%;text-align:left;background:#fff;border:1px solid var(--line);border-radius:6px;padding:10px 12px;margin-bottom:8px;font:inherit;color:var(--ink)}
+.opt small,.slot small{display:block;color:var(--mute);font-size:.8rem}
+.on{border-color:var(--ink);box-shadow:inset 0 0 0 1px var(--ink)}
+#tm{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.slot{text-align:center;margin:0;padding:8px 4px}
+.slot:disabled{opacity:.45}
+input,select{width:100%;padding:10px;border:1px solid var(--line);border-radius:6px;font:inherit;background:#fff;margin-bottom:8px}
+.primary{width:100%;padding:12px;margin-top:12px;border:0;border-radius:6px;background:var(--go);color:#fff;font:600 1rem "Noto Sans Thai",sans-serif}
+.primary:disabled{opacity:.6}
+.card{background:#fff;border:1px solid var(--line);border-radius:6px;padding:12px;margin-bottom:8px}
+.card b{font-size:1.1rem}
+.card button{margin-top:6px;border:1px solid var(--bad);color:var(--bad);background:#fff;border-radius:6px;padding:4px 12px;font:inherit}
+#msg{min-height:1.5em;margin-top:8px}.ok{color:#0a7a37}.err{color:var(--bad)}
+.hide{display:none}
+</style>
+</head>
+<body>
+<main>
+  <h1>จองคิวรับบริการ</h1>
+  <div class="note">ระบบทดสอบ ใช้ข้อมูลสมมติเท่านั้น</div>
+  <div class="tabs"><button id="t-book" class="on">จองคิว</button><button id="t-mine">คิวของฉัน</button></div>
+  <div id="msg"></div>
+
+  <section id="book">
+    <h2>เลือกบริการ</h2><div id="sv">กำลังโหลด…</div>
+    <h2>เลือกวันที่</h2><select id="dt"></select>
+    <h2>เลือกเวลา</h2><div id="tm"></div>
+    <h2>ข้อมูลผู้จอง</h2>
+    <input id="name" placeholder="ชื่อ-นามสกุล" autocomplete="name">
+    <input id="phone" placeholder="เบอร์โทร เช่น 0812345678" inputmode="tel" autocomplete="tel">
+    <button id="go" class="primary">ยืนยันการจอง</button>
+  </section>
+
+  <section id="mine" class="hide"><div id="list"></div></section>
+</main>
+
+<script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+<script>
+const API_URL = 'https://script.google.com/macros/s/AKfycbywCFtA-9jVG4gcKCd5IvI7lr3kGBsudhai9lm_ALd3q4OBsMXWKsQyDw2pLraocMHQ/exec';   // URL ของ Web app (ลงท้าย /exec)
+const LIFF_ID = 'PASTE_LIFF_ID_HERE';
+
+const $ = s => document.querySelector(s);
+const S = { idToken: '', serviceId: '', date: '', time: '' };
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const th = d => { const p = d.split('-'); return p[2] + '/' + p[1] + '/' + (+p[0] + 543); };
+const msg = (t, ok) => { $('#msg').textContent = t || ''; $('#msg').className = ok ? 'ok' : 'err'; };
+
+async function api(action, data) {
+  const r = await fetch(API_URL, { method: 'POST', body: JSON.stringify({ action, idToken: S.idToken, ...data }) });
+  return r.json();
+}
+function show(tab) {
+  $('#book').classList.toggle('hide', tab !== 'book');
+  $('#mine').classList.toggle('hide', tab !== 'mine');
+  $('#t-book').classList.toggle('on', tab === 'book');
+  $('#t-mine').classList.toggle('on', tab === 'mine');
+}
+$('#t-book').onclick = () => show('book');
+$('#t-mine').onclick = () => { show('mine'); loadMine(); };
+
+$('#sv').onclick = e => {
+  const b = e.target.closest('.opt'); if (!b) return;
+  S.serviceId = b.dataset.id;
+  [...$('#sv').children].forEach(x => x.classList.toggle('on', x === b));
+};
+$('#tm').onclick = e => {
+  const b = e.target.closest('.slot'); if (!b || b.disabled) return;
+  S.time = b.dataset.t;
+  [...$('#tm').children].forEach(x => x.classList.toggle('on', x === b));
+};
+$('#dt').onchange = () => { S.date = $('#dt').value; loadSlots(); };
+
+async function loadSlots() {
+  S.time = '';
+  if (!S.date) { $('#tm').innerHTML = ''; return; }
+  $('#tm').textContent = 'กำลังโหลด…';
+  const r = await api('slots', { date: S.date });
+  $('#tm').innerHTML = r.slots && r.slots.length
+    ? r.slots.map(s => `<button class="slot" data-t="${s.time}" ${s.left ? '' : 'disabled'}>${s.time}<small>${s.left ? 'ว่าง ' + s.left : 'เต็ม'}</small></button>`).join('')
+    : 'ไม่มีช่วงเวลาว่างในวันนี้';
+}
+
+async function loadMine() {
+  const r = await api('mine');
+  if (!r.ok) { msg(r.error); return; }
+  $('#list').innerHTML = r.bookings.length
+    ? r.bookings.map(b => `<div class="card"><b>คิว ${esc(b.queue)}</b><br>${esc(b.service)}<br>${th(b.date)} เวลา ${esc(b.time)} น.${b.status === 'booked' ? `<br><button data-id="${esc(b.id)}">ยกเลิกคิว</button>` : '<br>เช็กอินแล้ว'}</div>`).join('')
+    : 'ยังไม่มีคิวที่จองไว้';
+}
+$('#list').onclick = async e => {
+  const id = e.target.dataset.id; if (!id || !confirm('ต้องการยกเลิกคิวนี้ใช่หรือไม่')) return;
+  const r = await api('cancel', { bookingId: id });
+  msg(r.ok ? 'ยกเลิกคิวแล้ว' : r.error, r.ok); loadMine();
+};
+
+$('#go').onclick = async () => {
+  if (!S.serviceId || !S.date || !S.time) { msg('กรุณาเลือกบริการ วันที่ และเวลา'); return; }
+  $('#go').disabled = true; msg('กำลังจองคิว…', true);
+  const r = await api('create', { serviceId: S.serviceId, date: S.date, time: S.time, fullName: $('#name').value, phone: $('#phone').value });
+  $('#go').disabled = false;
+  if (!r.ok) { msg(r.error); loadSlots(); return; }
+  msg('จองสำเร็จ คิวหมายเลข ' + r.booking.queue + ' รายละเอียดส่งไปในแชทแล้ว', true);
+  show('mine'); loadMine();
+};
+
+(async function start() {
+  try {
+    await liff.init({ liffId: LIFF_ID });
+    if (!liff.isLoggedIn()) { liff.login(); return; }
+    S.idToken = liff.getIDToken();
+    if (!S.idToken) { msg('ไม่ได้รับสิทธิ์ยืนยันตัวตน ตรวจว่า LIFF เปิด scope openid แล้ว'); return; }
+    const [i, m] = await Promise.all([api('init'), api('mine')]);
+    if (!i.ok) { msg(i.error); return; }
+    $('#sv').innerHTML = i.services.map(s => `<button class="opt" data-id="${esc(s.id)}">${esc(s.name)}<small>ใช้เวลาประมาณ ${s.min} นาที</small></button>`).join('');
+    $('#dt').innerHTML = '<option value="">เลือกวันที่</option>' + i.dates.map(d => `<option value="${d}">${th(d)}</option>`).join('');
+    if (m.ok && m.profile) { $('#name').value = m.profile.name || ''; $('#phone').value = m.profile.phone || ''; }
+  } catch (err) {
+    msg('เปิดหน้านี้ไม่สำเร็จ: ' + err.message);
+  }
+})();
+</script>
+</body>
+</html>
