@@ -53,6 +53,8 @@ td.n{text-align:right;font-variant-numeric:tabular-nums}
 @media (max-width:700px){.kpis{grid-template-columns:repeat(2,1fr)}.grid{grid-template-columns:1fr}}
 @media print{.top .right,.chips,#msg{display:none!important}body{background:#fff}.top{padding-bottom:20px}main{margin-top:0}.card,.kpi{box-shadow:none}}
 </style>
+<script>try{if(sessionStorage.getItem('sess'))document.documentElement.classList.add('rs')}catch(e){}</script>
+<style>.rs #loginBox{display:none!important}</style>
 </head>
 <body>
 <section id="loginBox">
@@ -81,13 +83,24 @@ if (typeof API_URL === 'undefined') document.body.innerHTML = '<p style="padding
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const RANGES = [[1, 'วันนี้'], [7, '7 วันล่าสุด'], [30, '30 วันล่าสุด'], [0, 'ทั้งหมด']];
-let AUTH = null, DAYS = 7;
+let DAYS = 7;
 const v = (x, d) => x == null ? '–' : (d == null ? x : x.toFixed(d));
 const dm = d => d.slice(8, 10) + '/' + d.slice(5, 7);
 
-async function call(action, data) {
-  const r = await fetch(API_URL, { method: 'POST', body: JSON.stringify({ action, staff: AUTH.staff, passcode: AUTH.passcode, ...data }) });
+let SESS = null;
+async function raw(action, data) {
+  const r = await fetch(API_URL, { method: 'POST', body: JSON.stringify({ action, token: SESS && SESS.token, ...data }) });
   return r.json();
+}
+function toLogin(msg) {
+  SESS = null; try { sessionStorage.removeItem('sess'); } catch (e) {}
+  document.documentElement.classList.remove('rs');
+  $('#app').classList.add('hide'); $('#loginBox').classList.remove('hide'); $('#lmsg').textContent = msg || '';
+}
+async function call(action, data) {
+  const r = await raw(action, data);
+  if (r.expired) { toLogin(r.error); throw new Error('expired'); }
+  return r;
 }
 async function load() {
   $('#chips').innerHTML = RANGES.map(([d, t]) => `<button class="chip ${DAYS === d ? 'on' : ''}" data-d="${d}">${t}</button>`).join('');
@@ -126,20 +139,24 @@ function render(r) {
   </div>`;
 }
 
+function enter() {
+  $('#loginBox').classList.add('hide'); $('#app').classList.remove('hide'); load();
+}
 async function login() {
-  AUTH = { staff: $('#u').value.trim(), passcode: $('#p').value };
   $('#lmsg').textContent = 'กำลังตรวจสอบ…';
   try {
-    const r = await call('staffLogin');
-    if (!r.ok) { AUTH = null; $('#lmsg').textContent = r.error; return; }
-    try { sessionStorage.setItem('auth', JSON.stringify(AUTH)); } catch (e) {}
-    $('#loginBox').classList.add('hide'); $('#app').classList.remove('hide'); load();
-  } catch (e) { AUTH = null; $('#lmsg').textContent = 'เชื่อมต่อไม่ได้ ตรวจ API_URL'; }
+    const r = await raw('staffLogin', { staff: $('#u').value.trim(), passcode: $('#p').value });
+    if (!r.ok) { $('#lmsg').textContent = r.error; return; }
+    SESS = { token: r.token, staff: r.staff, admin: r.admin };
+    try { sessionStorage.setItem('sess', JSON.stringify(SESS)); } catch (e) {}
+    $('#p').value = ''; $('#lmsg').textContent = '';
+    enter();
+  } catch (e) { $('#lmsg').textContent = 'เชื่อมต่อไม่ได้ ตรวจ API_URL'; }
 }
 $('#loginBtn').onclick = login;
 $('#p').onkeydown = e => { if (e.key === 'Enter') login(); };
 (function restore() {
-  try { const a = JSON.parse(sessionStorage.getItem('auth') || 'null'); if (a) { $('#u').value = a.staff; $('#p').value = a.passcode; login(); } } catch (e) {}
+  try { const s = JSON.parse(sessionStorage.getItem('sess') || 'null'); if (s && s.token) { SESS = s; enter(); } } catch (e) {}
 })();
 </script>
 </body>
