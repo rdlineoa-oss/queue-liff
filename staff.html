@@ -63,6 +63,8 @@ dialog h1{font:600 1.2rem Prompt,sans-serif;margin:0 0 10px}
 @media (max-width:640px){.stats{grid-template-columns:repeat(2,1fr)}.qc{grid-template-columns:76px 1fr}.qa{grid-column:1/-1;justify-content:flex-start}}
 @media (prefers-reduced-motion:reduce){.timer::before{animation:none}}
 </style>
+<script>try{if(sessionStorage.getItem('sess'))document.documentElement.classList.add('rs')}catch(e){}</script>
+<style>.rs #loginBox{display:none!important}</style>
 </head>
 <body>
 <section id="loginBox">
@@ -79,7 +81,7 @@ dialog h1{font:600 1.2rem Prompt,sans-serif;margin:0 0 10px}
 <section id="app" class="hide">
   <header class="top"><div class="in">
     <div class="brand"><div class="logo">Q</div><div><b>ระบบจัดการคิว</b><small id="who"></small></div></div>
-    <div class="right"><span id="clock"></span><button id="walkin" class="btn gold">+ Walk-in</button><a class="btn w" href="dashboard.html">สรุปผล</a><button id="refresh" class="btn w">รีเฟรช</button><button id="logout" class="btn w">ออก</button></div>
+    <div class="right"><span id="clock"></span><button id="next" class="btn go">เรียกคิวถัดไป</button><button id="walkin" class="btn gold">+ Walk-in</button><a class="btn w hide" id="dashLink" href="dashboard.html">สรุปผล</a><button id="refresh" class="btn w">รีเฟรช</button><button id="logout" class="btn w">ออก</button></div>
   </div></header>
   <main>
     <div class="stats">
@@ -104,11 +106,22 @@ const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&am
 const ST = { booked: ['จองไว้', ''], checked_in: ['รอเรียก', 'w'], serving: ['กำลังให้บริการ', 's'], done: ['เสร็จสิ้น', 'd'], no_show: ['ไม่มาตามนัด', 'n'] };
 const ORDER = { serving: 0, checked_in: 1, booked: 2, done: 3, no_show: 4 };
 const FILTERS = [['all', 'ทั้งหมด'], ['wait', 'รอเรียก'], ['serv', 'กำลังให้บริการ'], ['done', 'เสร็จสิ้น'], ['chat', 'แชทรอตอบ']];
-let AUTH = null, FIL = 'all', DATA = { services: [], queue: [], contacts: [] };
+let FIL = 'all', DATA = { services: [], queue: [], contacts: [] };
 
-async function call(action, data) {
-  const r = await fetch(API_URL, { method: 'POST', body: JSON.stringify({ action, staff: AUTH.staff, passcode: AUTH.passcode, ...data }) });
+let SESS = null;
+async function raw(action, data) {
+  const r = await fetch(API_URL, { method: 'POST', body: JSON.stringify({ action, token: SESS && SESS.token, ...data }) });
   return r.json();
+}
+function toLogin(msg) {
+  SESS = null; try { sessionStorage.removeItem('sess'); } catch (e) {}
+  document.documentElement.classList.remove('rs');
+  $('#app').classList.add('hide'); $('#loginBox').classList.remove('hide'); $('#lmsg').textContent = msg || '';
+}
+async function call(action, data) {
+  const r = await raw(action, data);
+  if (r.expired) { toLogin(r.error); throw new Error('expired'); }
+  return r;
 }
 const ts = s => s ? new Date(s.replace(' ', 'T') + '+07:00').getTime() : 0;
 const mmss = ms => { const s = Math.max(0, Math.floor(ms / 1000)); return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0'); };
@@ -125,7 +138,7 @@ function card(q) {
   else if (q.status === 'serving') btn = `<span class="timer" data-start="${ts(q.start)}">00:00</span><button class="btn go" data-a="finish" data-id="${id}">เสร็จสิ้น</button>`;
   else if (q.status === 'done') btn = `<span class="mt">รอ ${esc(q.waitMin)} นาที<br>ให้บริการ ${esc(q.serviceMin)} นาที</span>`;
   return `<article class="qc ${cls}"><div class="qn">${esc(q.queue)}<small>นัด ${esc(q.time)} น.</small></div>
-  <div><div class="nm">${esc(q.name)}</div><div class="sv">${esc(q.service)}</div><div class="mt"><span class="st ${cls}">${label}</span>${q.phone ? 'โทร ' + esc(q.phone) : ''}</div></div>
+  <div><div class="nm">${esc(q.name)}</div><div class="sv">${esc(q.service)}</div><div class="mt"><span class="st ${cls}">${label}</span>${q.phone ? 'โทร ' + esc(q.phone) : ''}${q.officer && (q.status === 'serving' || q.status === 'done') ? ' โดย ' + esc(q.officer) : ''}</div></div>
   <div class="qa">${btn}</div></article>`;
 }
 function ccard(c) {
@@ -155,7 +168,7 @@ function tick() {
 setInterval(tick, 1000);
 
 async function refresh() {
-  if (!AUTH || $('#dlg').open) return;
+  if (!SESS || $('#dlg').open) return;
   try { const r = await call('staffList'); if (r.ok) { $('#msg').textContent = ''; apply(r); } else $('#msg').textContent = r.error; } catch (e) { $('#msg').textContent = 'เชื่อมต่อไม่ได้'; }
 }
 async function act(action, extra) {
@@ -168,7 +181,11 @@ async function act(action, extra) {
 $('#list').onclick = e => {
   const b = e.target.closest('button'); if (!b) return;
   const id = b.dataset.id, a = b.dataset.a;
-  if (a === 'finish') return finishDialog(id);
+  if (a === 'finish') {
+    const q = DATA.queue.find(x => x.id === id);
+    if (q && q.officer && q.officer !== SESS.staff && !confirm('คิวนี้ให้บริการโดย ' + q.officer + ' ต้องการจบคิวแทนใช่หรือไม่')) return;
+    return finishDialog(id);
+  }
   if (a === 'staffContactClose') { if (confirm('ปิดเรื่องนี้ใช่หรือไม่ ผู้ใช้จะกลับไปใช้เมนูอัตโนมัติ')) act(a, { userId: b.dataset.uid }); return; }
   if (a === 'staffNoShow' && !confirm('ทำเครื่องหมายว่าไม่มาตามนัดใช่หรือไม่')) return;
   act(a, { id });
@@ -192,24 +209,33 @@ $('#walkin').onclick = () => {
   $('#wok').onclick = () => { const v = { serviceId: $('#wsv').value, fullName: $('#wname').value }; $('#dlg').close(); act('staffWalkin', v); };
 };
 $('#refresh').onclick = refresh;
-$('#logout').onclick = () => { AUTH = null; try { sessionStorage.removeItem('auth'); } catch (e) {} $('#app').classList.add('hide'); $('#loginBox').classList.remove('hide'); };
+$('#next').onclick = () => act('staffCallNext', {});
+$('#logout').onclick = () => { try { raw('staffLogout'); } catch (e) {} toLogin(''); };
 
+function enter() {
+  $('#who').textContent = 'เจ้าหน้าที่: ' + SESS.staff;
+  $('#dashLink').classList.toggle('hide', !SESS.admin);
+  $('#loginBox').classList.add('hide'); $('#app').classList.remove('hide'); tick();
+}
 async function login() {
-  AUTH = { staff: $('#u').value.trim(), passcode: $('#p').value };
   $('#lmsg').textContent = 'กำลังตรวจสอบ…';
   try {
-    const r = await call('staffLogin');
-    if (!r.ok) { AUTH = null; $('#lmsg').textContent = r.error; return; }
-    try { sessionStorage.setItem('auth', JSON.stringify(AUTH)); } catch (e) {}
-    $('#who').textContent = 'เจ้าหน้าที่: ' + r.staff; $('#lmsg').textContent = '';
-    $('#loginBox').classList.add('hide'); $('#app').classList.remove('hide'); apply(r); tick();
-  } catch (e) { AUTH = null; $('#lmsg').textContent = 'เชื่อมต่อไม่ได้ ตรวจ API_URL'; }
+    const r = await raw('staffLogin', { staff: $('#u').value.trim(), passcode: $('#p').value });
+    if (!r.ok) { $('#lmsg').textContent = r.error; return; }
+    SESS = { token: r.token, staff: r.staff, admin: r.admin };
+    try { sessionStorage.setItem('sess', JSON.stringify(SESS)); } catch (e) {}
+    $('#p').value = ''; $('#lmsg').textContent = '';
+    enter(); apply(r);
+  } catch (e) { $('#lmsg').textContent = 'เชื่อมต่อไม่ได้ ตรวจ API_URL'; }
 }
 $('#loginBtn').onclick = login;
 $('#p').onkeydown = e => { if (e.key === 'Enter') login(); };
 setInterval(() => { if (!document.hidden) refresh(); }, 20000);
 (function restore() {
-  try { const a = JSON.parse(sessionStorage.getItem('auth') || 'null'); if (a) { $('#u').value = a.staff; $('#p').value = a.passcode; login(); } } catch (e) {}
+  try {
+    const s = JSON.parse(sessionStorage.getItem('sess') || 'null');
+    if (s && s.token) { SESS = s; enter(); $('#list').innerHTML = '<div class="empty">กำลังโหลด…</div>'; refresh(); }
+  } catch (e) {}
 })();
 </script>
 </body>
