@@ -168,15 +168,22 @@ function tick() {
 setInterval(tick, 1000);
 
 async function refresh() {
-  if (!SESS || $('#dlg').open) return;
-  try { const r = await call('staffList'); if (r.ok) { $('#msg').textContent = ''; apply(r); } else $('#msg').textContent = r.error; } catch (e) { $('#msg').textContent = 'เชื่อมต่อไม่ได้'; }
+  if (!SESS || $('#dlg').open) return false;
+  try {
+    const r = await call('staffList');
+    if (r.ok) { $('#msg').textContent = ''; apply(r); return true; }
+    $('#msg').textContent = r.error;
+  } catch (e) { if (e.message !== 'expired') $('#msg').textContent = 'เชื่อมต่อไม่ได้'; }
+  return false;
 }
 async function act(action, extra) {
   document.querySelectorAll('button').forEach(b => b.disabled = true);
   $('#msg').textContent = '';
-  try { const r = await call(action, extra); if (r.ok) apply(r); else $('#msg').textContent = r.error; }
-  catch (e) { $('#msg').textContent = 'เชื่อมต่อไม่ได้ กรุณาลองใหม่'; }
+  let ok = false;
+  try { const r = await call(action, extra); if (r.ok) { apply(r); ok = true; } else $('#msg').textContent = r.error; }
+  catch (e) { if (e.message !== 'expired') $('#msg').textContent = 'เชื่อมต่อไม่ได้ กรุณาลองใหม่'; }
   document.querySelectorAll('button').forEach(b => b.disabled = false);
+  if (!ok) refresh();   // ทำไม่สำเร็จ (เช่น คนอื่นจบคิวไปแล้ว) ให้ซิงก์หน้าจอทันที
 }
 $('#list').onclick = e => {
   const b = e.target.closest('button'); if (!b) return;
@@ -230,7 +237,20 @@ async function login() {
 }
 $('#loginBtn').onclick = login;
 $('#p').onkeydown = e => { if (e.key === 'Enter') login(); };
-setInterval(() => { if (!document.hidden) refresh(); }, 20000);
+// อัปเดตเกือบเรียลไทม์: ถามเลขเวอร์ชันของข้อมูลทุก POLL_MS ถ้าเปลี่ยนค่อยโหลดรายการใหม่
+const POLL_MS = 3000;
+let VER = null;
+async function pollLoop() {
+  try {
+    if (SESS && !document.hidden && !$('#dlg').open) {
+      const p = await call('staffPing');
+      if (p.ok && p.ver !== VER && await refresh()) VER = p.ver;
+    }
+  } catch (e) {}
+  setTimeout(pollLoop, POLL_MS);
+}
+pollLoop();
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { VER = null; refresh(); } });
 (function restore() {
   try {
     const s = JSON.parse(sessionStorage.getItem('sess') || 'null');
