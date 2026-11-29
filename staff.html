@@ -20,6 +20,9 @@ input,select,textarea{width:100%;font:inherit;padding:10px 12px;border:1.5px sol
 input:focus,select:focus,textarea:focus{outline:0;border-color:var(--blue);box-shadow:0 0 0 3px rgba(37,99,201,.15)}
 label{font-size:.88rem;color:var(--mute)}
 .hide{display:none!important}
+a.btn{text-decoration:none;display:inline-block}
+.chip.alert{border-color:var(--gold);color:#9a6b00;background:#fff6dd}
+.chip.alert.on{background:var(--gold);color:#fff}
 #loginBox{min-height:100vh;display:grid;place-items:center;padding:20px;background:linear-gradient(135deg,#1c58b8,#4a8ef0)}
 .lg{width:min(94vw,400px);background:#fff;border-radius:22px;padding:28px 24px;box-shadow:0 20px 50px rgba(8,30,80,.35)}
 .lg h1{font:600 1.4rem Prompt,sans-serif;margin:8px 0 2px}
@@ -76,7 +79,7 @@ dialog h1{font:600 1.2rem Prompt,sans-serif;margin:0 0 10px}
 <section id="app" class="hide">
   <header class="top"><div class="in">
     <div class="brand"><div class="logo">Q</div><div><b>ระบบจัดการคิว</b><small id="who"></small></div></div>
-    <div class="right"><span id="clock"></span><button id="walkin" class="btn gold">+ Walk-in</button><button id="refresh" class="btn w">รีเฟรช</button><button id="logout" class="btn w">ออก</button></div>
+    <div class="right"><span id="clock"></span><button id="walkin" class="btn gold">+ Walk-in</button><a class="btn w" href="dashboard.html">สรุปผล</a><button id="refresh" class="btn w">รีเฟรช</button><button id="logout" class="btn w">ออก</button></div>
   </div></header>
   <main>
     <div class="stats">
@@ -92,15 +95,16 @@ dialog h1{font:600 1.2rem Prompt,sans-serif;margin:0 0 10px}
 </section>
 <dialog id="dlg"></dialog>
 
+<script src="config.js"></script>
 <script>
-const API_URL = 'https://script.google.com/macros/s/AKfycbywCFtA-9jVG4gcKCd5IvI7lr3kGBsudhai9lm_ALd3q4OBsMXWKsQyDw2pLraocMHQ/exec';   // URL ของ Web app (ลงท้าย /exec)
+if (typeof API_URL === 'undefined') document.body.innerHTML = '<p style="padding:24px">ไม่พบไฟล์ config.js หรือยังไม่ได้ใส่ API_URL</p>';
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const ST = { booked: ['จองไว้', ''], checked_in: ['รอเรียก', 'w'], serving: ['กำลังให้บริการ', 's'], done: ['เสร็จสิ้น', 'd'], no_show: ['ไม่มาตามนัด', 'n'] };
 const ORDER = { serving: 0, checked_in: 1, booked: 2, done: 3, no_show: 4 };
-const FILTERS = [['all', 'ทั้งหมด'], ['wait', 'รอเรียก'], ['serv', 'กำลังให้บริการ'], ['done', 'เสร็จสิ้น']];
-let AUTH = null, FIL = 'all', DATA = { services: [], queue: [] };
+const FILTERS = [['all', 'ทั้งหมด'], ['wait', 'รอเรียก'], ['serv', 'กำลังให้บริการ'], ['done', 'เสร็จสิ้น'], ['chat', 'แชทรอตอบ']];
+let AUTH = null, FIL = 'all', DATA = { services: [], queue: [], contacts: [] };
 
 async function call(action, data) {
   const r = await fetch(API_URL, { method: 'POST', body: JSON.stringify({ action, staff: AUTH.staff, passcode: AUTH.passcode, ...data }) });
@@ -110,7 +114,7 @@ const ts = s => s ? new Date(s.replace(' ', 'T') + '+07:00').getTime() : 0;
 const mmss = ms => { const s = Math.max(0, Math.floor(ms / 1000)); return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0'); };
 const grp = s => s === 'serving' ? 'serv' : (s === 'done' || s === 'no_show') ? 'done' : 'wait';
 
-function apply(r) { if (r.services) DATA.services = r.services; DATA.queue = r.queue || []; render(); }
+function apply(r) { if (r.services) DATA.services = r.services; if (r.queue) DATA.queue = r.queue; if (r.contacts) DATA.contacts = r.contacts; render(); }
 
 function card(q) {
   const [label, cls] = ST[q.status] || [q.status, ''];
@@ -124,13 +128,21 @@ function card(q) {
   <div><div class="nm">${esc(q.name)}</div><div class="sv">${esc(q.service)}</div><div class="mt"><span class="st ${cls}">${label}</span>${q.phone ? 'โทร ' + esc(q.phone) : ''}</div></div>
   <div class="qa">${btn}</div></article>`;
 }
+function ccard(c) {
+  const hm = String(c.at || '').slice(11, 16);
+  return `<article class="qc w"><div class="qn">${esc(hm)}<small>ล่าสุด</small></div>
+  <div><div class="nm">${esc(c.name)}</div><div class="sv">${esc(c.last || '(ยังไม่มีข้อความ)')}</div></div>
+  <div class="qa"><a class="btn go" href="https://chat.line.biz/" target="_blank" rel="noopener">เปิดแชทเพื่อตอบ</a><button class="btn" data-a="staffContactClose" data-uid="${esc(c.userId)}">ปิดเรื่อง</button></div></article>`;
+}
 function render() {
   const all = DATA.queue.slice().sort((a, b) => (ORDER[a.status] - ORDER[b.status]) || (a.time + a.queue < b.time + b.queue ? -1 : 1));
   const n = k => all.filter(x => grp(x.status) === k).length;
   $('#c-wait').textContent = n('wait'); $('#c-serv').textContent = n('serv'); $('#c-done').textContent = all.filter(x => x.status === 'done').length;
   const v = all.filter(x => x.status === 'done').map(x => parseFloat(x.serviceMin)).filter(x => !isNaN(x));
   $('#c-avg').textContent = v.length ? (v.reduce((a, b) => a + b, 0) / v.length).toFixed(1) : '–';
-  $('#chips').innerHTML = FILTERS.map(([k, t]) => `<button class="chip ${FIL === k ? 'on' : ''}" data-f="${k}">${t} ${k === 'all' ? all.length : n(k)}</button>`).join('');
+  const cnt = k => k === 'all' ? all.length : k === 'chat' ? DATA.contacts.length : n(k);
+  $('#chips').innerHTML = FILTERS.map(([k, t]) => `<button class="chip ${k === 'chat' && cnt(k) ? 'alert' : ''} ${FIL === k ? 'on' : ''}" data-f="${k}">${t} ${cnt(k)}</button>`).join('');
+  if (FIL === 'chat') { $('#list').innerHTML = DATA.contacts.length ? DATA.contacts.map(ccard).join('') : '<div class="empty">ไม่มีแชทที่รอตอบ</div>'; return; }
   const q = FIL === 'all' ? all : all.filter(x => grp(x.status) === FIL);
   $('#list').innerHTML = q.length ? q.map(card).join('') : '<div class="empty">ยังไม่มีคิวในหมวดนี้</div>';
 }
@@ -157,6 +169,7 @@ $('#list').onclick = e => {
   const b = e.target.closest('button'); if (!b) return;
   const id = b.dataset.id, a = b.dataset.a;
   if (a === 'finish') return finishDialog(id);
+  if (a === 'staffContactClose') { if (confirm('ปิดเรื่องนี้ใช่หรือไม่ ผู้ใช้จะกลับไปใช้เมนูอัตโนมัติ')) act(a, { userId: b.dataset.uid }); return; }
   if (a === 'staffNoShow' && !confirm('ทำเครื่องหมายว่าไม่มาตามนัดใช่หรือไม่')) return;
   act(a, { id });
 };
