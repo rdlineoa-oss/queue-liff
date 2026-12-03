@@ -138,8 +138,8 @@ function card(q) {
   else if (q.status === 'serving') btn = `<span class="timer" data-start="${ts(q.start)}">00:00</span><button class="btn go" data-a="finish" data-id="${id}">เสร็จสิ้น</button>`;
   else if (q.status === 'done') btn = `<span class="mt">รอ ${esc(q.waitMin)} นาที<br>ให้บริการ ${esc(q.serviceMin)} นาที</span>`;
   return `<article class="qc ${cls}"><div class="qn">${esc(q.queue)}<small>นัด ${esc(q.time)} น.</small></div>
-  <div><div class="nm">${esc(q.name)}</div><div class="sv">${esc(q.service)}</div><div class="mt"><span class="st ${cls}">${label}</span>${q.phone ? 'โทร ' + esc(q.phone) : ''}${q.officer && (q.status === 'serving' || q.status === 'done') ? ' โดย ' + esc(q.officer) : ''}</div></div>
-  <div class="qa">${btn}</div></article>`;
+  <div><div class="nm">${esc(q.name)}</div><div class="sv">${esc(q.service)}</div><div class="mt"><span class="st ${cls}">${label}</span>${q.phone ? 'โทร ' + esc(q.phone) + ' ' : ''}${q.tax ? 'เลข ' + esc(q.tax) + ' ' : ''}${q.officer && (q.status === 'serving' || q.status === 'done') ? ' โดย ' + esc(q.officer) : ''}</div></div>
+  <div class="qa">${btn}${['booked', 'checked_in', 'serving'].includes(q.status) ? `<button class="btn" data-a="tax" data-id="${id}">เลขผู้เสียภาษี</button>` : ''}</div></article>`;
 }
 function ccard(c) {
   const hm = String(c.at || '').slice(11, 16);
@@ -188,6 +188,7 @@ async function act(action, extra) {
 $('#list').onclick = e => {
   const b = e.target.closest('button'); if (!b) return;
   const id = b.dataset.id, a = b.dataset.a;
+  if (a === 'tax') return taxDialog(id);
   if (a === 'finish') {
     const q = DATA.queue.find(x => x.id === id);
     if (q && q.officer && q.officer !== SESS.staff && !confirm('คิวนี้ให้บริการโดย ' + q.officer + ' ต้องการจบคิวแทนใช่หรือไม่')) return;
@@ -206,6 +207,32 @@ function finishDialog(id) {
   $('#dlg').showModal();
   $('#fcancel').onclick = () => $('#dlg').close();
   $('#fok').onclick = () => { const v = { id, actualServiceId: $('#fsv').value, note: $('#fnote').value }; $('#dlg').close(); act('staffFinish', v); };
+}
+function thaiIdOk(s) {
+  if (!/^\d{13}$/.test(s)) return false;
+  let sum = 0; for (let i = 0; i < 12; i++) sum += +s[i] * (13 - i);
+  return (11 - sum % 11) % 10 === +s[12];
+}
+function taxDialog(id) {
+  const q = DATA.queue.find(x => x.id === id); if (!q) return;
+  $('#dlg').innerHTML = `<h1>เลขผู้เสียภาษี คิว ${esc(q.queue)}</h1>
+  <div class="note">ช่วงทดสอบ ใช้เลขสมมติเท่านั้น ห้ามกรอกเลขจริง</div>
+  <div class="mt">ปัจจุบัน: ${q.tax ? esc(q.tax) : 'ยังไม่ได้บันทึก'}</div>
+  <label>เลข 13 หลัก (เว้นว่างเพื่อลบ)</label><input id="tx" inputmode="numeric" maxlength="17" autocomplete="off">
+  <div id="txm" style="min-height:1.4em;color:var(--bad);margin-bottom:8px"></div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn go" id="txok" style="flex:1">บันทึก</button>${q.tax ? '<button class="btn" id="txview">ดูเลขเต็ม</button>' : ''}<button class="btn" id="txcancel">ปิด</button></div>`;
+  $('#dlg').showModal();
+  $('#txcancel').onclick = () => $('#dlg').close();
+  $('#txok').onclick = () => {
+    const v = $('#tx').value.replace(/\D/g, '');
+    if (v && !thaiIdOk(v)) { $('#txm').style.color = 'var(--bad)'; $('#txm').textContent = 'เลข 13 หลักไม่ถูกต้อง'; return; }
+    $('#dlg').close(); act('staffSetTax', { id, taxId: v });
+  };
+  if (q.tax) $('#txview').onclick = async () => {
+    if (!confirm('ระบบจะบันทึกว่าคุณเปิดดูเลขนี้ ต้องการดำเนินการต่อหรือไม่')) return;
+    try { const r = await call('staffViewTax', { id }); $('#txm').style.color = 'var(--navy)'; $('#txm').textContent = r.ok ? r.taxId : r.error; }
+    catch (e) { $('#dlg').close(); }
+  };
 }
 $('#walkin').onclick = () => {
   $('#dlg').innerHTML = `<h1>รับ walk-in</h1><label>บริการ</label><select id="wsv">${opts('')}</select>
