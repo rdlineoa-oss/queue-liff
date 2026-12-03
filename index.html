@@ -80,8 +80,9 @@ input:focus{outline:0;border-color:var(--blue);box-shadow:0 0 0 3px rgba(37,99,2
     <div class="card hide" id="timeCard"><h2><span class="n">3</span>เลือกเวลา <span class="hint" id="dlab" style="font-weight:400"></span></h2>
       <div id="tm" class="hint"></div></div>
     <div class="card"><h2><span class="n">4</span>ข้อมูลผู้จอง</h2>
-      <label for="name">ชื่อ-นามสกุล</label><input id="name" autocomplete="name">
-      <label for="phone">เบอร์โทรศัพท์</label><input id="phone" inputmode="tel" autocomplete="tel" placeholder="เช่น 0812345678"></div>
+      <label for="fname">ชื่อ</label><input id="fname" autocomplete="given-name">
+      <label for="lname">นามสกุล</label><input id="lname" autocomplete="family-name">
+      <label for="phone">เบอร์โทรศัพท์</label><input id="phone" inputmode="tel" autocomplete="tel" placeholder="เช่น 0812345678"><div class="hint">ระบบไม่เก็บเลขประจำตัวผู้เสียภาษี เจ้าหน้าที่จะบันทึกที่หน้างานเท่านั้น</div></div>
   </section>
   <section id="mine" class="hide"><div id="list"></div></section>
 </main>
@@ -89,9 +90,8 @@ input:focus{outline:0;border-color:var(--blue);box-shadow:0 0 0 3px rgba(37,99,2
 <div id="toast"></div>
 
 <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+<script src="config.js"></script>
 <script>
-const API_URL = 'https://script.google.com/macros/s/AKfycbywCFtA-9jVG4gcKCd5IvI7lr3kGBsudhai9lm_ALd3q4OBsMXWKsQyDw2pLraocMHQ/exec';   // URL ของ Web app (ลงท้าย /exec)
-const LIFF_ID = '2012830630-ZDOo1Ntw';
 
 const $ = s => document.querySelector(s);
 const S = { idToken: '', serviceId: '', date: '', time: '', services: [] };
@@ -189,11 +189,12 @@ $('#list').onclick = async e => {
 };
 
 $('#go').onclick = async () => {
-  const name = $('#name').value.trim(), phone = $('#phone').value.replace(/\D/g, '');
-  if (name.length < 2) { toast('กรุณากรอกชื่อ-นามสกุล'); $('#name').focus(); return; }
+  const first = $('#fname').value.trim(), last = $('#lname').value.trim(), phone = $('#phone').value.replace(/\D/g, '');
+  if (!first) { toast('กรุณากรอกชื่อ'); $('#fname').focus(); return; }
+  if (!last) { toast('กรุณากรอกนามสกุล'); $('#lname').focus(); return; }
   if (!/^0\d{8,9}$/.test(phone)) { toast('เบอร์โทรไม่ถูกต้อง ต้องขึ้นต้นด้วย 0'); $('#phone').focus(); return; }
   $('#go').disabled = true; $('#go').textContent = 'กำลังจอง…';
-  const r = await api('create', { serviceId: S.serviceId, date: S.date, time: S.time, fullName: name, phone });
+  const r = await api('create', { serviceId: S.serviceId, date: S.date, time: S.time, firstName: first, lastName: last, phone });
   $('#go').textContent = 'ยืนยันการจอง'; updateBar();
   if (!r.ok) { toast(r.error); loadSlots(); return; }
   toast('จองสำเร็จ คิวหมายเลข ' + r.booking.queue + ' ส่งรายละเอียดไปในแชทแล้ว', true);
@@ -212,7 +213,7 @@ $('#go').onclick = async () => {
     $('#sv').className = '';
     $('#sv').innerHTML = i.services.map(s => `<button class="opt" data-id="${esc(s.id)}"><span>${esc(s.name)}<small>ใช้เวลาประมาณ ${s.min} นาที</small></span></button>`).join('');
     initCal(i.dates);
-    if (m.ok && m.profile) { $('#name').value = m.profile.name || ''; $('#phone').value = m.profile.phone || ''; }
+    if (m.ok && m.profile) { const p = String(m.profile.name || '').split(' '); $('#fname').value = p[0] || ''; $('#lname').value = p.slice(1).join(' '); $('#phone').value = m.profile.phone || ''; }
     updateBar();
   } catch (err) { toast('เปิดหน้านี้ไม่สำเร็จ: ' + err.message); }
 })();
